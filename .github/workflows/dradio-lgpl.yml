@@ -40,11 +40,11 @@ jobs:
           Commit: ${GITHUB_SHA}
           Workflow run: https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
           mpv version: ${VER}
-          Build: GPL disabled, statically linked dependencies, DynamicBase libmpv-2.dll
+          Build: GPL disabled, cplayer/lua/javascript/subrandr/libarchive/libbluray/cdda/dvdnav/dvda/libavdevice/cuda-hwaccel/cuda-interop/d3d9-hwaccel/win32-smtc disabled, statically linked dependencies, DynamicBase libmpv-2.dll
           License: LGPL-2.1-or-later (see LICENSE.LGPL)
           Source: checkout the Commit above; build with ./ci/build-mingw64-full.sh in ghcr.io/btbn/ffmpeg-builds/win64-lgpl:latest
           EOF
-          for d in ffmpeg LuaJIT libsixel libarchive uchardet windows-rs; do
+          for d in ffmpeg libsixel uchardet; do
             if [ -d "$d/.git" ]; then
               echo "$d $(git -C "$d" rev-parse HEAD)" >> dist/mpv/BUILD-INFO.txt
             fi

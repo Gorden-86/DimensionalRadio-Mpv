@@ -11,6 +11,7 @@
 #       ghcr.io/btbn/ffmpeg-builds/win64-gpl:latest ./ci/build-mingw64-full.sh
 #
 # The mpv binaries end up in artifact/, the libmpv package in artifact-libmpv/.
+# This fork builds libmpv only (cplayer=false), so only artifact-libmpv/ is produced.
 set -euo pipefail
 
 : "${FFBUILD_PREFIX:?not running in a FFmpeg-Builds image}"
@@ -32,7 +33,6 @@ endgroup() { echo "::endgroup::"; }
 group "Building FFmpeg"
 $gitclone https://github.com/FFmpeg/FFmpeg.git ffmpeg
 pushd ffmpeg
-# rav1e and librsvg bring their own Rust runtime, which clashes with subrandr's.
 ./configure --prefix="$FFBUILD_PREFIX" --pkg-config-flags="--static" \
             $FFBUILD_TARGET_FLAGS $FF_CONFIGURE \
             --extra-cflags="$FF_CFLAGS" --extra-cxxflags="$FF_CXXFLAGS" \
@@ -46,19 +46,6 @@ make install
 popd
 endgroup
 
-group "Building LuaJIT"
-$gitclone -b v2.1 https://github.com/LuaJIT/LuaJIT.git
-pushd LuaJIT
-# Strip -ldl, not needed for Windows.
-sed -i "/^Libs\.private/d" etc/luajit.pc
-# FILE_T and INSTALL_DEP are only needed to glue install target.
-make TARGET_SYS=Windows PREFIX="$FFBUILD_PREFIX" HOST_CC="$HOST_CC" \
-     CFLAGS="$HOST_CFLAGS" CROSS="$FFBUILD_CROSS_PREFIX" TARGET_CFLAGS="$CFLAGS" \
-     BUILDMODE=static XCFLAGS=-DLUAJIT_ENABLE_LUA52COMPAT FILE_T=luajit.exe \
-     INSTALL_DEP=src/luajit.exe amalg install
-popd
-endgroup
-
 group "Building libsixel"
 $gitclone https://github.com/saitoha/libsixel.git
 pushd libsixel
@@ -66,18 +53,6 @@ pushd libsixel
             --disable-{img2sixel,sixel2png,python} --without-{jpeg,libcurl,png}
 make -j"$(nproc)"
 make install
-popd
-endgroup
-
-group "Building libarchive"
-$gitclone https://github.com/libarchive/libarchive.git
-mkdir -p libarchive/build
-pushd libarchive/build
-cmake -GNinja -DCMAKE_TOOLCHAIN_FILE="$FFBUILD_CMAKE_TOOLCHAIN" \
-      -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$FFBUILD_PREFIX" \
-      -DBUILD_SHARED_LIBS=OFF -DENABLE_{CAT,CPIO,TAR,TEST,UNZIP}=OFF \
-      -DENABLE_{LIBXML2,OPENSSL,PCRE2POSIX}=OFF ..
-ninja install
 popd
 endgroup
 
@@ -93,36 +68,7 @@ ninja install
 popd
 endgroup
 
-group "Building subrandr"
-build_subrandr "$FFBUILD_PREFIX" --target "$FFBUILD_RUST_TARGET" \
-               --static-library true --shared-library false
-endgroup
-
-group "Building cppwinrt"
-# win32-smtc needs the C++/WinRT projection headers, generated from the
-# Windows metadata that windows-rs carries.
-cppwinrt_ver=2.0.250303.1
-windows_rs_ver=73
-wget -q "https://github.com/microsoft/cppwinrt/archive/${cppwinrt_ver}.tar.gz" -O - | tar -xz
-git clone --depth=1 --filter=blob:none --sparse -b "$windows_rs_ver" \
-    https://github.com/microsoft/windows-rs.git
-git -C windows-rs sparse-checkout set crates/libs/bindgen/default
-mkdir -p "cppwinrt-$cppwinrt_ver/build"
-pushd "cppwinrt-$cppwinrt_ver/build"
-CFLAGS="$HOST_CFLAGS" CXXFLAGS="$HOST_CXXFLAGS" LDFLAGS= \
-    cmake -GNinja -DCMAKE_CXX_COMPILER="$HOST_CXX" -DCMAKE_BUILD_TYPE=Release \
-          -DCPPWINRT_BUILD_VERSION="$cppwinrt_ver" ..
-ninja cppwinrt
-./cppwinrt -input ../../windows-rs/crates/libs/bindgen/default \
-           -output "$FFBUILD_PREFIX/include"
-popd
-endgroup
-
 group "Building mpv"
-mkdir -p subprojects
-meson wrap install mujs
-meson subprojects download
-
 mpv_args=(
     --cross-file /cross.meson $common_args
     --buildtype=release
@@ -134,18 +80,15 @@ mpv_args=(
     -Dc_link_args="$FF_LIBS -L$FFBUILD_PREFIX/lib -liconv"
     -Dcpp_link_args="$FF_LIBS -L$FFBUILD_PREFIX/lib -liconv"
     -Dgpl=$gpl
-    --force-fallback-for=mujs
-    -Dmujs:werror=false
-    -Dmujs:default_library=static
-    -Dlua=luajit
-    -D{amf,d3d11,iconv,javascript,lcms2,libarchive,libbluray,libcurl}=enabled
-    -D{shaderc,sixel,spirv-cross,subrandr,uchardet,vapoursynth,vulkan}=enabled
-    -D{win32-smtc,zimg}=enabled
+    -Dcplayer=false
+    -Dlua=disabled
+    -Djavascript=disabled
+    -Dsubrandr=disabled
+    -D{cdda,libarchive,libbluray,dvda,dvdnav,libavdevice,cuda-hwaccel,cuda-interop,d3d9-hwaccel,win32-smtc}=disabled
+    -D{amf,d3d11,iconv,lcms2,libcurl}=enabled
+    -D{shaderc,sixel,spirv-cross,uchardet,vapoursynth,vulkan}=enabled
+    -Dzimg=enabled
 )
-if $gpl; then
-    # Only the GPL image carries the dependencies of the GPL features.
-    mpv_args+=(-D{dvda,dvdnav,rubberband}=enabled)
-fi
 meson setup build "${mpv_args[@]}"
 meson compile -C build
 endgroup
@@ -155,12 +98,9 @@ license=LICENSE.LGPL
 if $gpl; then
     license=LICENSE.GPL
 fi
-mkdir -p artifact artifact-libmpv/include/mpv
-cp -p build/mpv.{exe,com} etc/mpv-*.bat "$license" artifact/
+mkdir -p artifact-libmpv/include/mpv
 cp -p build/libmpv*.dll build/libmpv*.dll.a "$license" artifact-libmpv/
 cp -p include/mpv/*.h artifact-libmpv/include/mpv/
-cp -p "$FFBUILD_PREFIX"/share/java/libbluray-*.jar artifact/
-cp -p "$FFBUILD_PREFIX"/share/java/libbluray-*.jar artifact-libmpv/
-"${FFBUILD_CROSS_PREFIX}strip" artifact/mpv.{exe,com} artifact-libmpv/libmpv*.dll
-ls -l artifact artifact-libmpv
+"${FFBUILD_CROSS_PREFIX}strip" artifact-libmpv/libmpv*.dll
+ls -l artifact-libmpv
 endgroup
