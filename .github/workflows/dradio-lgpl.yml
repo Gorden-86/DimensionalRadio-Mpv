@@ -2,7 +2,6 @@ name: dradio-lgpl-libmpv
 
 on:
   push:
-    branches: [dradio]
     tags: ['dradio-*']
   workflow_dispatch:
 
@@ -11,7 +10,7 @@ permissions:
 
 concurrency:
   group: dradio-lgpl-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   win64-lgpl:
@@ -29,7 +28,7 @@ jobs:
       - name: Package
         run: |
           set -euo pipefail
-          VER=$(grep -h '^#define VERSION ' build/common/version.h 2>/dev/null | cut -d'"' -f2 || true)
+          VER=$(tr -d '[:space:]' < MPV_VERSION)
           [ -n "$VER" ] || VER=0.42.0
           mkdir -p dist/mpv
           cp -p artifact-libmpv/libmpv*.dll dist/mpv/
@@ -52,7 +51,6 @@ jobs:
           done
           (cd dist && zip -r -9 "dradio-libmpv-${VER}-lgpl-win64.zip" mpv)
           (cd dist && sha256sum "dradio-libmpv-${VER}-lgpl-win64.zip" > SHA256SUMS.txt)
-          grep -q 'dradio-libmpv' dist/SHA256SUMS.txt || true
           ls -lh dist dist/mpv
 
       - uses: actions/upload-artifact@v7
@@ -62,10 +60,20 @@ jobs:
             dist/dradio-libmpv-*.zip
             dist/SHA256SUMS.txt
 
+  publish:
+    needs: win64-lgpl
+    if: startsWith(github.ref, 'refs/tags/dradio-')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dradio-libmpv-lgpl-win64
+          path: dist
+
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/dradio-')
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
