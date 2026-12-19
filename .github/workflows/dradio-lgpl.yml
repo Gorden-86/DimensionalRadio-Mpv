@@ -18,6 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/btbn/ffmpeg-builds/win64-lgpl:latest
+      env:
+        WINEPREFIX: /tmp/wine
     steps:
       - uses: actions/checkout@v7
 
